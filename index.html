@@ -6,6 +6,15 @@
 <title>Käsekästchen</title>
 <meta name="claude:search" content="Käsekästchen für zwei Spieler am selben Gerät, im Stil von Dots and Boxes. Die Spieler verbinden abwechselnd benachbarte, zufällig verteilte Punkte; wer ein Dreieck oder Viereck schließt, bekommt einen Punkt und ist nochmal dran. Wählbar sind Form (Dreiecke oder Rechtecke), Feldgröße und die Farbe jedes Spielers.">
 
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="icon" href="icon-192.png" type="image/png" sizes="192x192">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="theme-color" content="#f7f5f0">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Käsekästchen">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <style>
   :root {
     --c0: #e63946;
@@ -212,6 +221,7 @@
         <option value="l">Groß</option>
       </select>
     </label>
+    <button id="install" hidden>Als App installieren</button>
     <button id="newGame" class="primary">Neues Spiel</button>
   </div>
 </header>
@@ -728,6 +738,28 @@
       if (['s', 'm', 'l'].includes(s.size)) sizeSel.value = s.size;
     } catch (e) { /* ignorieren */ }
   }
+
+  // ---------- Installierbare App ----------
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
+    });
+  }
+  let installPrompt = null;
+  const installBtn = $('install');
+  window.addEventListener('beforeinstallprompt', e => {
+    e.preventDefault();
+    installPrompt = e;
+    installBtn.hidden = false;
+  });
+  installBtn.addEventListener('click', async () => {
+    if (!installPrompt) return;
+    installPrompt.prompt();
+    await installPrompt.userChoice.catch(() => {});
+    installPrompt = null;
+    installBtn.hidden = true;
+  });
+  window.addEventListener('appinstalled', () => { installBtn.hidden = true; });
 
   // ---------- Start ----------
   loadSettings();
