@@ -1,0 +1,740 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Käsekästchen</title>
+<meta name="claude:search" content="Käsekästchen für zwei Spieler am selben Gerät, im Stil von Dots and Boxes. Die Spieler verbinden abwechselnd benachbarte, zufällig verteilte Punkte; wer ein Dreieck oder Viereck schließt, bekommt einen Punkt und ist nochmal dran. Wählbar sind Form (Dreiecke oder Rechtecke), Feldgröße und die Farbe jedes Spielers.">
+
+<style>
+  :root {
+    --c0: #e63946;
+    --c1: #1d7fd6;
+    --cur: var(--c0);
+    --bg: #f7f5f0;
+    --panel: #ffffff;
+    --ink: #24221f;
+    --muted: #6f6a61;
+    --line: #e3dfd6;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--ink);
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+  }
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px 24px;
+    padding: 14px 20px 6px;
+  }
+  h1 { font-size: 1.5rem; margin: 0; letter-spacing: .01em; }
+  .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .controls label { display: flex; align-items: center; gap: 6px; font-size: .9rem; color: var(--muted); }
+  select, button {
+    font: inherit;
+    font-size: .95rem;
+    padding: 7px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--line);
+    background: var(--panel);
+    color: var(--ink);
+    cursor: pointer;
+  }
+  button.primary {
+    background: var(--ink);
+    color: #fff;
+    border-color: var(--ink);
+    font-weight: 600;
+    padding: 8px 16px;
+  }
+  button.primary:hover { background: #000; }
+
+  .players {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 20px;
+  }
+  .player {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    background: var(--panel);
+    border: 2px solid var(--line);
+    border-radius: 12px;
+    padding: 8px 12px;
+    transition: border-color .2s, box-shadow .2s;
+    min-width: 0;
+  }
+  .player#p1 { flex-direction: row-reverse; text-align: right; }
+  .player.active { border-color: var(--pc); box-shadow: 0 0 0 4px color-mix(in srgb, var(--pc) 22%, transparent); }
+  #p0 { --pc: var(--c0); }
+  #p1 { --pc: var(--c1); }
+  .player .name {
+    flex: 1;
+    min-width: 0;
+    font: inherit;
+    font-weight: 600;
+    font-size: 1rem;
+    border: none;
+    background: transparent;
+    color: var(--ink);
+    padding: 4px 2px;
+    border-bottom: 1px dashed transparent;
+  }
+  #p1 .name { text-align: right; }
+  .player .name:hover, .player .name:focus { border-bottom-color: var(--muted); outline: none; }
+  .player input[type=color] {
+    width: 38px; height: 38px;
+    padding: 0; border: none; background: none; cursor: pointer;
+    flex: none;
+  }
+  .player input[type=color]::-webkit-color-swatch-wrapper { padding: 3px; }
+  .player input[type=color]::-webkit-color-swatch { border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px var(--line); }
+  .player input[type=color]::-moz-color-swatch { border: 2px solid #fff; border-radius: 50%; }
+  .score {
+    font-size: 1.8rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    min-width: 2ch;
+    text-align: center;
+    color: var(--pc);
+  }
+  .status {
+    text-align: center;
+    font-size: .95rem;
+    color: var(--muted);
+    min-width: 12em;
+  }
+  .status strong { color: var(--ink); }
+  .status .dot {
+    display: inline-block; width: 10px; height: 10px; border-radius: 50%;
+    background: var(--cur); margin-right: 6px; vertical-align: middle;
+  }
+
+  main {
+    flex: 1;
+    position: relative;
+    padding: 4px 20px 8px;
+    min-height: 320px;
+    display: flex;
+  }
+  #board {
+    flex: 1;
+    width: 100%;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    touch-action: manipulation;
+    user-select: none;
+  }
+  #board.can-hover { cursor: pointer; }
+
+  .cell { fill: transparent; transition: fill .35s, fill-opacity .35s; }
+  .cell.p0 { fill: var(--c0); fill-opacity: .35; }
+  .cell.p1 { fill: var(--c1); fill-opacity: .35; }
+  .cell.fresh { animation: pop .5s ease-out; }
+  @keyframes pop { 0% { fill-opacity: .8; } 100% { fill-opacity: .35; } }
+
+  .edge { stroke: none; stroke-linecap: round; }
+  .edge.p0, .edge.p1 { stroke-width: 6; }
+  .edge.p0 { stroke: var(--c0); }
+  .edge.p1 { stroke: var(--c1); }
+  .edge.last { stroke-width: 9; }
+  #hover { stroke: var(--cur); stroke-width: 7; stroke-linecap: round; opacity: .45; pointer-events: none; }
+
+  .pt { fill: #3b3833; transition: fill .15s; }
+  .pt.done { fill: #9b958a; }
+  .pt.nb { fill: var(--cur); }
+  .pt.sel { fill: var(--cur); stroke: #fff; stroke-width: 3; }
+  .pt.hot { fill: var(--cur); }
+
+  .help { text-align: center; color: var(--muted); font-size: .85rem; padding: 2px 20px 14px; }
+
+  #toast {
+    position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%) translateY(20px);
+    background: var(--ink); color: #fff; padding: 10px 16px; border-radius: 10px;
+    font-size: .9rem; opacity: 0; pointer-events: none; transition: opacity .25s, transform .25s;
+    max-width: 90vw; text-align: center;
+  }
+  #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  #over {
+    position: absolute; inset: 4px 20px 8px;
+    display: none; align-items: center; justify-content: center;
+    background: rgba(247,245,240,.72);
+    border-radius: 14px;
+    backdrop-filter: blur(2px);
+  }
+  #over.show { display: flex; }
+  #over .box {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 16px;
+    padding: 24px 32px; text-align: center; box-shadow: 0 10px 30px rgba(0,0,0,.12);
+  }
+  #over h2 { margin: 0 0 6px; font-size: 1.6rem; }
+  #over p { margin: 0 0 18px; color: var(--muted); font-size: 1.05rem; }
+
+  @media (max-width: 640px) {
+    .players { grid-template-columns: 1fr 1fr; }
+    .status { grid-column: 1 / -1; grid-row: 2; }
+    .score { font-size: 1.4rem; }
+    main { padding: 4px 8px 8px; }
+    #over { inset: 4px 8px 8px; }
+    header { padding: 10px 12px 4px; }
+    .players { padding: 6px 8px; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Käsekästchen</h1>
+  <div class="controls">
+    <label>Form
+      <select id="mode">
+        <option value="tri">Dreiecke</option>
+        <option value="quad">Rechtecke</option>
+      </select>
+    </label>
+    <label>Größe
+      <select id="size">
+        <option value="s">Klein</option>
+        <option value="m" selected>Mittel</option>
+        <option value="l">Groß</option>
+      </select>
+    </label>
+    <button id="newGame" class="primary">Neues Spiel</button>
+  </div>
+</header>
+
+<section class="players">
+  <div class="player" id="p0">
+    <input type="color" class="color" value="#e63946" title="Farbe von Spieler 1 wählen" aria-label="Farbe Spieler 1">
+    <input type="text" class="name" value="Spieler 1" maxlength="18" aria-label="Name Spieler 1">
+    <span class="score">0</span>
+  </div>
+  <div class="status" id="status"></div>
+  <div class="player" id="p1">
+    <input type="color" class="color" value="#1d7fd6" title="Farbe von Spieler 2 wählen" aria-label="Farbe Spieler 2">
+    <input type="text" class="name" value="Spieler 2" maxlength="18" aria-label="Name Spieler 2">
+    <span class="score">0</span>
+  </div>
+</section>
+
+<main>
+  <svg id="board" viewBox="0 0 1000 640" preserveAspectRatio="xMidYMid meet" aria-label="Spielfeld"></svg>
+  <div id="over">
+    <div class="box">
+      <h2 id="overTitle"></h2>
+      <p id="overText"></p>
+      <button class="primary" id="again">Nochmal spielen</button>
+    </div>
+  </div>
+</main>
+
+<div class="help">
+  Wähle einen Punkt und dann einen benachbarten Punkt – das Spiel verbindet die beiden.
+  Wer ein Feld schließt, bekommt einen Punkt und ist nochmal dran.
+</div>
+
+<div id="toast"></div>
+
+<script>
+(() => {
+  'use strict';
+
+  // ---------- Konstanten ----------
+  const W = 1000, H = 640, M = 34;            // Spielfeldgröße (SVG-Einheiten) und Rand
+  const SIZES = {
+    tri:  { s: 16, m: 30, l: 50 },              // Anzahl Punkte
+    quad: { s: [4, 3], m: [6, 4], l: [8, 6] }   // Spalten × Zeilen
+  };
+  const SVGNS = 'http://www.w3.org/2000/svg';
+  const DEFAULT_NAMES = ['Spieler 1', 'Spieler 2'];
+
+  // ---------- DOM ----------
+  const $ = id => document.getElementById(id);
+  const svg = $('board');
+  const modeSel = $('mode'), sizeSel = $('size');
+  const statusEl = $('status');
+  const playerEls = [$('p0'), $('p1')];
+  const nameInputs = playerEls.map(p => p.querySelector('.name'));
+  const colorInputs = playerEls.map(p => p.querySelector('.color'));
+  const scoreEls = playerEls.map(p => p.querySelector('.score'));
+  const root = document.documentElement;
+
+  // ---------- Zustand ----------
+  let points = [], edges = [], cells = [];
+  let edgeCells = [];        // Kante -> Liste der Felder
+  let adj = [];              // Punkt -> [{q, e}]
+  let cur = 0, starter = 1, score = [0, 0], moves = 0, lastEdge = -1;
+  let selected = null, gameOver = false;
+  let colors = ['#e63946', '#1d7fd6'];
+  let freshCells = new Set();
+
+  // DOM-Referenzen für das Feld
+  let cellEls = [], edgeEls = [], ptEls = [], hoverEl = null;
+
+  // ---------- Hilfen ----------
+  const rand = (a, b) => a + Math.random() * (b - a);
+  const dist2 = (a, b) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
+
+  function triArea(a, b, c) {
+    return Math.abs((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y)) / 2;
+  }
+
+  function playerName(i) {
+    return nameInputs[i].value.trim() || DEFAULT_NAMES[i];
+  }
+
+  let toastTimer = null;
+  function toast(msg) {
+    const t = $('toast');
+    t.textContent = msg;
+    t.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove('show'), 2600);
+  }
+
+  // ---------- Zufallspunkte (Dreiecke) ----------
+  function randomPoints(n) {
+    const iw = W - 2 * M, ih = H - 2 * M;
+    const A = iw * ih, P = 2 * (iw + ih), c = 1.1;
+    // Abstand s so wählen, dass Rand- + Innenpunkte zusammen ≈ n ergeben
+    const k = A / c;
+    const u = (-P + Math.sqrt(P * P + 4 * k * n)) / (2 * k);
+    const s = 1 / u;
+
+    const pts = [];
+    const addLine = (x0, y0, x1, y1) => {
+      const len = Math.hypot(x1 - x0, y1 - y0);
+      const cnt = Math.max(1, Math.round(len / s));
+      for (let i = 0; i < cnt; i++) {
+        let t = i / cnt;
+        if (i > 0) t += rand(-0.2, 0.2) / cnt;
+        pts.push({ x: x0 + (x1 - x0) * t, y: y0 + (y1 - y0) * t });
+      }
+    };
+    addLine(M, M, W - M, M);
+    addLine(W - M, M, W - M, H - M);
+    addLine(W - M, H - M, M, H - M);
+    addLine(M, H - M, M, M);
+
+    // Innenpunkte per Dart-Throwing mit Mindestabstand (Poisson-Disc)
+    let d = s * 0.85;
+    const border = s * 0.55;
+    let fails = 0;
+    while (pts.length < n) {
+      const p = { x: rand(M + border, W - M - border), y: rand(M + border, H - M - border) };
+      const d2 = d * d;
+      if (pts.every(q => dist2(p, q) >= d2)) {
+        pts.push(p);
+        fails = 0;
+      } else if (++fails > 400) {
+        d *= 0.95;
+        fails = 0;
+      }
+    }
+    return pts;
+  }
+
+  // ---------- Delaunay-Triangulierung (Bowyer-Watson) ----------
+  function circum(P, a, b, c) {
+    const A = P[a], B = P[b], C = P[c];
+    const d = 2 * (A.x * (B.y - C.y) + B.x * (C.y - A.y) + C.x * (A.y - B.y));
+    if (Math.abs(d) < 1e-9) return { a, b, c, x: 0, y: 0, r2: Infinity };
+    const a2 = A.x * A.x + A.y * A.y, b2 = B.x * B.x + B.y * B.y, c2 = C.x * C.x + C.y * C.y;
+    const x = (a2 * (B.y - C.y) + b2 * (C.y - A.y) + c2 * (A.y - B.y)) / d;
+    const y = (a2 * (C.x - B.x) + b2 * (A.x - C.x) + c2 * (B.x - A.x)) / d;
+    return { a, b, c, x, y, r2: (A.x - x) ** 2 + (A.y - y) ** 2 };
+  }
+
+  function delaunay(pts) {
+    const n = pts.length, D = 1e5;
+    const P = pts.concat([
+      { x: W / 2 - D, y: H / 2 - D },
+      { x: W / 2 + D, y: H / 2 - D },
+      { x: W / 2,     y: H / 2 + D }
+    ]);
+    let tris = [circum(P, n, n + 1, n + 2)];
+    for (let i = 0; i < n; i++) {
+      const p = P[i], keep = [], bad = [];
+      for (const t of tris) {
+        const dx = p.x - t.x, dy = p.y - t.y;
+        (dx * dx + dy * dy < t.r2 ? bad : keep).push(t);
+      }
+      const cnt = new Map();
+      for (const t of bad) {
+        for (const [u, v] of [[t.a, t.b], [t.b, t.c], [t.c, t.a]]) {
+          const key = u < v ? u + ',' + v : v + ',' + u;
+          const e = cnt.get(key);
+          if (e) e.n++; else cnt.set(key, { u, v, n: 1 });
+        }
+      }
+      tris = keep;
+      for (const e of cnt.values()) if (e.n === 1) tris.push(circum(P, e.u, e.v, i));
+    }
+    return tris
+      .filter(t => t.a < n && t.b < n && t.c < n && triArea(P[t.a], P[t.b], P[t.c]) > 1)
+      .map(t => [t.a, t.b, t.c]);
+  }
+
+  // ---------- Spielfeld-Aufbau ----------
+  function buildGraph(pts, polys) {
+    const map = new Map();
+    const E = [], C = [];
+    const edgeId = (a, b) => {
+      const key = a < b ? a + ',' + b : b + ',' + a;
+      if (!map.has(key)) { map.set(key, E.length); E.push({ a, b, owner: null }); }
+      return map.get(key);
+    };
+    for (const v of polys) {
+      const es = v.map((p, i) => edgeId(p, v[(i + 1) % v.length]));
+      C.push({ v, e: es, owner: null });
+    }
+    points = pts; edges = E; cells = C;
+    edgeCells = E.map(() => []);
+    C.forEach((c, ci) => c.e.forEach(ei => edgeCells[ei].push(ci)));
+    adj = pts.map(() => []);
+    E.forEach((e, ei) => { adj[e.a].push({ q: e.b, e: ei }); adj[e.b].push({ q: e.a, e: ei }); });
+  }
+
+  function buildTriangles(n) {
+    const target = (W - 2 * M) * (H - 2 * M);
+    for (let attempt = 0; attempt < 12; attempt++) {
+      const pts = randomPoints(n);
+      const tris = delaunay(pts);
+      const area = tris.reduce((s, t) => s + triArea(pts[t[0]], pts[t[1]], pts[t[2]]), 0);
+      if (Math.abs(area - target) / target < 0.002) {
+        // Ecken gegen den Uhrzeigersinn sortieren ist für die Darstellung egal
+        buildGraph(pts, tris);
+        return;
+      }
+    }
+    // Notfall: Ergebnis trotzdem verwenden
+    const pts = randomPoints(n);
+    buildGraph(pts, delaunay(pts));
+  }
+
+  function randParts(k, total) {
+    const w = Array.from({ length: k }, () => rand(0.65, 1.35));
+    const sum = w.reduce((a, b) => a + b, 0);
+    return w.map(x => x / sum * total);
+  }
+
+  function buildQuads(cols, rows) {
+    const cw = randParts(cols, W - 2 * M), rh = randParts(rows, H - 2 * M);
+    const xs = [M], ys = [M];
+    cw.forEach(w => xs.push(xs[xs.length - 1] + w));
+    rh.forEach(h => ys.push(ys[ys.length - 1] + h));
+    const idx = (i, j) => j * (cols + 1) + i;
+    const pts = [];
+    for (let j = 0; j <= rows; j++) {
+      for (let i = 0; i <= cols; i++) {
+        let x = xs[i], y = ys[j];
+        if (i > 0 && i < cols) x += rand(-1, 1) * 0.18 * Math.min(cw[i - 1], cw[i]);
+        if (j > 0 && j < rows) y += rand(-1, 1) * 0.18 * Math.min(rh[j - 1], rh[j]);
+        pts.push({ x, y });
+      }
+    }
+    const polys = [];
+    for (let j = 0; j < rows; j++)
+      for (let i = 0; i < cols; i++)
+        polys.push([idx(i, j), idx(i + 1, j), idx(i + 1, j + 1), idx(i, j + 1)]);
+    buildGraph(pts, polys);
+  }
+
+  // ---------- Zeichnen ----------
+  function el(tag, attrs, parent) {
+    const e = document.createElementNS(SVGNS, tag);
+    for (const k in attrs) e.setAttribute(k, attrs[k]);
+    if (parent) parent.appendChild(e);
+    return e;
+  }
+
+  function drawBoard() {
+    svg.textContent = '';
+    const gCells = el('g', {}, svg), gEdges = el('g', {}, svg);
+    hoverEl = el('line', { id: 'hover', visibility: 'hidden' }, svg);
+    const gPts = el('g', {}, svg);
+
+    cellEls = cells.map(c => el('polygon', {
+      class: 'cell',
+      points: c.v.map(i => points[i].x.toFixed(1) + ',' + points[i].y.toFixed(1)).join(' ')
+    }, gCells));
+    edgeEls = edges.map(e => el('line', {
+      class: 'edge',
+      x1: points[e.a].x, y1: points[e.a].y, x2: points[e.b].x, y2: points[e.b].y
+    }, gEdges));
+    ptEls = points.map(p => el('circle', { class: 'pt', cx: p.x, cy: p.y, r: 6 }, gPts));
+  }
+
+  function freeEdgesAt(p) { return adj[p].filter(n => edges[n.e].owner === null); }
+  function freeEdgeBetween(a, b) {
+    const n = adj[a].find(n => n.q === b && edges[n.e].owner === null);
+    return n ? n.e : -1;
+  }
+
+  function refresh() {
+    root.style.setProperty('--cur', 'var(--c' + cur + ')');
+
+    cells.forEach((c, i) => {
+      cellEls[i].setAttribute('class', 'cell' + (c.owner !== null ? ' p' + c.owner : '') + (freshCells.has(i) ? ' fresh' : ''));
+    });
+    edges.forEach((e, i) => {
+      edgeEls[i].setAttribute('class', 'edge' + (e.owner !== null ? ' p' + e.owner : '') + (i === lastEdge ? ' last' : ''));
+    });
+    // Gezogene Linien nach oben holen, damit sie über den gestrichelten liegen
+    edges.forEach((e, i) => { if (e.owner !== null) edgeEls[i].parentNode.appendChild(edgeEls[i]); });
+    if (lastEdge >= 0) edgeEls[lastEdge].parentNode.appendChild(edgeEls[lastEdge]);
+
+    const nbs = new Set(selected !== null ? freeEdgesAt(selected).map(n => n.q) : []);
+    points.forEach((p, i) => {
+      let cls = 'pt';
+      if (freeEdgesAt(i).length === 0) cls += ' done';
+      if (i === selected) cls += ' sel';
+      else if (nbs.has(i)) cls += ' nb';
+      ptEls[i].setAttribute('class', cls);
+      ptEls[i].setAttribute('r', i === selected ? 10 : nbs.has(i) ? 8 : 6);
+    });
+
+    scoreEls.forEach((s, i) => s.textContent = score[i]);
+    playerEls.forEach((p, i) => p.classList.toggle('active', !gameOver && i === cur));
+    renderStatus();
+  }
+
+  let statusNote = '';
+  function renderStatus() {
+    statusEl.textContent = '';
+    if (gameOver) {
+      statusEl.textContent = 'Spiel beendet';
+      return;
+    }
+    const dot = document.createElement('span');
+    dot.className = 'dot';
+    const strong = document.createElement('strong');
+    strong.textContent = playerName(cur);
+    statusEl.append(dot, 'Am Zug: ', strong);
+    if (statusNote) {
+      const br = document.createElement('br');
+      statusEl.append(br, statusNote);
+    }
+  }
+
+  // ---------- Spiellogik ----------
+  function newGame() {
+    const mode = modeSel.value, size = sizeSel.value;
+    if (mode === 'tri') buildTriangles(SIZES.tri[size]);
+    else buildQuads(...SIZES.quad[size]);
+    starter = 1 - starter;           // Startspieler wechselt von Spiel zu Spiel
+    cur = starter;
+    score = [0, 0]; moves = 0; lastEdge = -1; selected = null; gameOver = false;
+    freshCells = new Set();
+    statusNote = moves === 0 ? playerName(cur) + ' beginnt.' : '';
+    $('over').classList.remove('show');
+    drawBoard();
+    refresh();
+    saveSettings();
+  }
+
+  function play(ei) {
+    if (gameOver || edges[ei].owner !== null) return;
+    edges[ei].owner = cur;
+    lastEdge = ei;
+    moves++;
+    freshCells = new Set();
+    let closed = 0;
+    for (const ci of edgeCells[ei]) {
+      const c = cells[ci];
+      if (c.owner === null && c.e.every(x => edges[x].owner !== null)) {
+        c.owner = cur;
+        score[cur]++;
+        closed++;
+        freshCells.add(ci);
+      }
+    }
+    if (closed > 0) {
+      statusNote = closed === 1 ? 'Feld geschlossen – nochmal!' : closed + ' Felder geschlossen – nochmal!';
+    } else {
+      cur = 1 - cur;
+      statusNote = '';
+    }
+    selected = null;
+    hideHover();
+    if (edges.every(e => e.owner !== null)) endGame();
+    refresh();
+  }
+
+  function endGame() {
+    gameOver = true;
+    const [a, b] = score;
+    let title, text;
+    if (a === b) {
+      title = 'Unentschieden!';
+      text = a + ' : ' + b;
+    } else {
+      const w = a > b ? 0 : 1;
+      title = playerName(w) + ' gewinnt!';
+      text = playerName(0) + ' ' + a + ' : ' + b + ' ' + playerName(1);
+    }
+    $('overTitle').textContent = title;
+    $('overText').textContent = text;
+    $('over').classList.add('show');
+  }
+
+  // ---------- Eingabe ----------
+  function toSvg(evt) {
+    const pt = svg.createSVGPoint();
+    pt.x = evt.clientX; pt.y = evt.clientY;
+    const m = svg.getScreenCTM();
+    return { p: pt.matrixTransform(m.inverse()), scale: 1 / m.a };
+  }
+
+  function pick(evt) {
+    const { p, scale } = toSvg(evt);
+    const isTouch = evt.pointerType === 'touch';
+    const pointR = (isTouch ? 26 : 18) * scale;
+
+    let best = -1, bd = pointR * pointR;
+    points.forEach((q, i) => {
+      const d = dist2(p, q);
+      if (d < bd && freeEdgesAt(i).length) { bd = d; best = i; }
+    });
+    return best >= 0 ? best : null;
+  }
+
+  function showHover(ei) {
+    const e = edges[ei];
+    hoverEl.setAttribute('x1', points[e.a].x); hoverEl.setAttribute('y1', points[e.a].y);
+    hoverEl.setAttribute('x2', points[e.b].x); hoverEl.setAttribute('y2', points[e.b].y);
+    hoverEl.setAttribute('visibility', 'visible');
+  }
+  function hideHover() { if (hoverEl) hoverEl.setAttribute('visibility', 'hidden'); }
+
+  let hotPt = -1;
+  function setHot(i) {
+    if (hotPt >= 0 && ptEls[hotPt]) ptEls[hotPt].classList.remove('hot');
+    hotPt = i;
+    if (i >= 0) ptEls[i].classList.add('hot');
+  }
+
+  svg.addEventListener('pointermove', evt => {
+    if (gameOver || evt.pointerType === 'touch') return;
+    const t = pick(evt);
+    hideHover(); setHot(-1);
+    svg.classList.toggle('can-hover', t !== null);
+    if (t === null) return;
+    if (selected !== null && t !== selected) {
+      const ei = freeEdgeBetween(selected, t);
+      if (ei >= 0) showHover(ei); else setHot(t);
+    } else {
+      setHot(t);
+    }
+  });
+  svg.addEventListener('pointerleave', () => { hideHover(); setHot(-1); });
+
+  svg.addEventListener('pointerup', evt => {
+    if (gameOver || evt.button > 0) return;
+    const t = pick(evt);
+    setHot(-1);
+    hideHover();
+    if (t === null) { selected = null; refresh(); return; }
+    if (selected === null || selected === t) {
+      // ersten Punkt wählen bzw. Auswahl aufheben
+      selected = (selected === t) ? null : t;
+    } else {
+      const ei = freeEdgeBetween(selected, t);
+      if (ei >= 0) { play(ei); return; }
+      toast('Diese Punkte können nicht verbunden werden – wähle einen markierten Nachbarpunkt.');
+      selected = t;
+    }
+    refresh();
+  });
+
+  // ---------- Einstellungen & Farben ----------
+  function hexToRgb(h) {
+    const n = parseInt(h.slice(1), 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+  function tooSimilar(a, b) {
+    const [r1, g1, b1] = hexToRgb(a), [r2, g2, b2] = hexToRgb(b);
+    return Math.hypot(r1 - r2, g1 - g2, b1 - b2) < 70;
+  }
+  function applyColors() {
+    root.style.setProperty('--c0', colors[0]);
+    root.style.setProperty('--c1', colors[1]);
+  }
+
+  colorInputs.forEach((inp, i) => {
+    inp.addEventListener('input', () => {
+      if (tooSimilar(inp.value, colors[1 - i])) {
+        toast('Diese Farbe ist der von ' + playerName(1 - i) + ' zu ähnlich – bitte eine andere wählen.');
+        return;
+      }
+      colors[i] = inp.value;
+      applyColors();
+    });
+    inp.addEventListener('change', () => {
+      if (inp.value !== colors[i]) inp.value = colors[i];   // zu ähnliche Farbe zurücksetzen
+      saveSettings();
+    });
+  });
+
+  nameInputs.forEach(inp => {
+    inp.addEventListener('input', () => { renderStatus(); });
+    inp.addEventListener('change', () => {
+      if (!inp.value.trim()) inp.value = DEFAULT_NAMES[nameInputs.indexOf(inp)];
+      renderStatus(); saveSettings();
+    });
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter') inp.blur(); });
+  });
+
+  [modeSel, sizeSel].forEach(sel => sel.addEventListener('change', () => {
+    if (moves === 0 || gameOver) {
+      starter = 1 - starter;  // Startspieler bleibt beim bloßen Umstellen gleich
+      newGame();
+    } else {
+      toast('Wird beim nächsten „Neues Spiel“ übernommen.');
+      saveSettings();
+    }
+  }));
+
+  $('newGame').addEventListener('click', newGame);
+  $('again').addEventListener('click', newGame);
+
+  function saveSettings() {
+    try {
+      localStorage.setItem('kaesekaestchen', JSON.stringify({
+        names: nameInputs.map(n => n.value), colors, mode: modeSel.value, size: sizeSel.value
+      }));
+    } catch (e) { /* Speicher nicht verfügbar – egal */ }
+  }
+  function loadSettings() {
+    try {
+      const s = JSON.parse(localStorage.getItem('kaesekaestchen') || 'null');
+      if (!s) return;
+      if (Array.isArray(s.names)) s.names.forEach((n, i) => { if (typeof n === 'string' && nameInputs[i]) nameInputs[i].value = n.slice(0, 18); });
+      if (Array.isArray(s.colors) && s.colors.every(c => /^#[0-9a-f]{6}$/i.test(c))) colors = s.colors.slice(0, 2);
+      if (s.mode in SIZES) modeSel.value = s.mode;
+      if (['s', 'm', 'l'].includes(s.size)) sizeSel.value = s.size;
+    } catch (e) { /* ignorieren */ }
+  }
+
+  // ---------- Start ----------
+  loadSettings();
+  colorInputs.forEach((inp, i) => inp.value = colors[i]);
+  applyColors();
+  newGame();
+})();
+</script>
+</body>
+</html>
