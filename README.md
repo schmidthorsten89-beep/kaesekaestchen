@@ -1,10 +1,12 @@
-# Käsekästchen
+﻿# Käsekästchen
 
 Ein Browser-Spiel für zwei Spieler am selben Gerät – als eine einzige HTML-Datei, ohne Abhängigkeiten.
 
 ## Spielen
 
-`kaesekaestchen.html` im Browser öffnen.
+Online: https://schmidthorsten89-beep.github.io/kaesekaestchen/
+
+Oder lokal `index.html` im Browser öffnen.
 
 ## Regeln
 
