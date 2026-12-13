@@ -1,7 +1,7 @@
 // Service Worker für Käsekästchen: macht das Spiel installierbar und offline spielbar.
 // VERSION bei jeder Änderung an den Dateien erhöhen – dann wird ein neuer Cache angelegt
 // und der alte gelöscht.
-const VERSION = '1';
+const VERSION = '2';
 const CACHE = 'kaesekaestchen-v' + VERSION;
 const ASSETS = [
   './',

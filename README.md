@@ -18,9 +18,11 @@ Bei Änderungen an den Dateien `VERSION` in `sw.js` erhöhen.
 
 ## Regeln
 
-- Die Spieler wählen abwechselnd einen Punkt und dann einen benachbarten Punkt – das Spiel verbindet die beiden.
+- Die Spieler wählen abwechselnd zwei Punkte – das Spiel verbindet die beiden.
+- **Dreiecke:** Beliebige Punkte dürfen verbunden werden, solange die Linie keine andere kreuzt und durch keinen Punkt geht. Ein Dreieck zählt, wenn kein Punkt mehr darin liegt.
+- **Rechtecke:** Nur waagrecht oder senkrecht benachbarte Punkte.
 - Wer ein Feld schließt, bekommt einen Punkt und ist nochmal dran.
-- Sind alle Verbindungen gezogen, gewinnt der Spieler mit den meisten Feldern.
+- Ist keine Verbindung mehr möglich, gewinnt der Spieler mit den meisten Feldern.
 
 ## Einstellungen
 

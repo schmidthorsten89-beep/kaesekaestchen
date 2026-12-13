@@ -251,10 +251,7 @@
   </div>
 </main>
 
-<div class="help">
-  Wähle einen Punkt und dann einen benachbarten Punkt – das Spiel verbindet die beiden.
-  Wer ein Feld schließt, bekommt einen Punkt und ist nochmal dran.
-</div>
+<div class="help" id="help"></div>
 
 <div id="toast"></div>
 
@@ -283,23 +280,33 @@
   const root = document.documentElement;
 
   // ---------- Zustand ----------
-  let points = [], edges = [], cells = [];
-  let edgeCells = [];        // Kante -> Liste der Felder
-  let adj = [];              // Punkt -> [{q, e}]
-  let cur = 0, starter = 1, score = [0, 0], moves = 0, lastEdge = -1;
+  let mode = 'tri';
+  let points = [];
+  let lines = [];            // gezogene Linien {a, b, owner}
+  let drawn = new Set();     // Schlüssel der gezogenen Linien
+  let cells = [];            // Felder {v: [Punkte], keys: [Linien], owner}
+  let allowed = null;        // nur Rechtecke: erlaubte Verbindung -> Felder
+  let movable = [];          // Punkt hat noch mindestens eine mögliche Verbindung
+  let cur = 0, starter = 1, score = [0, 0], moves = 0, lastLine = -1;
   let selected = null, gameOver = false;
   let colors = ['#e63946', '#1d7fd6'];
   let freshCells = new Set();
 
-  // DOM-Referenzen für das Feld
-  let cellEls = [], edgeEls = [], ptEls = [], hoverEl = null;
+  // SVG-Gruppen des Spielfelds
+  let gCells = null, gLines = null, hoverEl = null, ptEls = [];
 
   // ---------- Hilfen ----------
   const rand = (a, b) => a + Math.random() * (b - a);
   const dist2 = (a, b) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
+  const key = (a, b) => a < b ? a + ',' + b : b + ',' + a;
+  const orient = (a, b, c) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
 
-  function triArea(a, b, c) {
-    return Math.abs((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y)) / 2;
+  function segDist2(p, a, b) {
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const L = dx * dx + dy * dy;
+    let t = L ? ((p.x - a.x) * dx + (p.y - a.y) * dy) / L : 0;
+    t = Math.max(0, Math.min(1, t));
+    return (p.x - a.x - t * dx) ** 2 + (p.y - a.y - t * dy) ** 2;
   }
 
   function playerName(i) {
@@ -357,91 +364,23 @@
     return pts;
   }
 
-  // ---------- Delaunay-Triangulierung (Bowyer-Watson) ----------
-  function circum(P, a, b, c) {
-    const A = P[a], B = P[b], C = P[c];
-    const d = 2 * (A.x * (B.y - C.y) + B.x * (C.y - A.y) + C.x * (A.y - B.y));
-    if (Math.abs(d) < 1e-9) return { a, b, c, x: 0, y: 0, r2: Infinity };
-    const a2 = A.x * A.x + A.y * A.y, b2 = B.x * B.x + B.y * B.y, c2 = C.x * C.x + C.y * C.y;
-    const x = (a2 * (B.y - C.y) + b2 * (C.y - A.y) + c2 * (A.y - B.y)) / d;
-    const y = (a2 * (C.x - B.x) + b2 * (A.x - C.x) + c2 * (B.x - A.x)) / d;
-    return { a, b, c, x, y, r2: (A.x - x) ** 2 + (A.y - y) ** 2 };
-  }
-
-  function delaunay(pts) {
-    const n = pts.length, D = 1e5;
-    const P = pts.concat([
-      { x: W / 2 - D, y: H / 2 - D },
-      { x: W / 2 + D, y: H / 2 - D },
-      { x: W / 2,     y: H / 2 + D }
-    ]);
-    let tris = [circum(P, n, n + 1, n + 2)];
-    for (let i = 0; i < n; i++) {
-      const p = P[i], keep = [], bad = [];
-      for (const t of tris) {
-        const dx = p.x - t.x, dy = p.y - t.y;
-        (dx * dx + dy * dy < t.r2 ? bad : keep).push(t);
-      }
-      const cnt = new Map();
-      for (const t of bad) {
-        for (const [u, v] of [[t.a, t.b], [t.b, t.c], [t.c, t.a]]) {
-          const key = u < v ? u + ',' + v : v + ',' + u;
-          const e = cnt.get(key);
-          if (e) e.n++; else cnt.set(key, { u, v, n: 1 });
-        }
-      }
-      tris = keep;
-      for (const e of cnt.values()) if (e.n === 1) tris.push(circum(P, e.u, e.v, i));
-    }
-    return tris
-      .filter(t => t.a < n && t.b < n && t.c < n && triArea(P[t.a], P[t.b], P[t.c]) > 1)
-      .map(t => [t.a, t.b, t.c]);
-  }
-
   // ---------- Spielfeld-Aufbau ----------
-  function buildGraph(pts, polys) {
-    const map = new Map();
-    const E = [], C = [];
-    const edgeId = (a, b) => {
-      const key = a < b ? a + ',' + b : b + ',' + a;
-      if (!map.has(key)) { map.set(key, E.length); E.push({ a, b, owner: null }); }
-      return map.get(key);
-    };
-    for (const v of polys) {
-      const es = v.map((p, i) => edgeId(p, v[(i + 1) % v.length]));
-      C.push({ v, e: es, owner: null });
-    }
-    points = pts; edges = E; cells = C;
-    edgeCells = E.map(() => []);
-    C.forEach((c, ci) => c.e.forEach(ei => edgeCells[ei].push(ci)));
-    adj = pts.map(() => []);
-    E.forEach((e, ei) => { adj[e.a].push({ q: e.b, e: ei }); adj[e.b].push({ q: e.a, e: ei }); });
-  }
-
   function buildTriangles(n) {
-    const target = (W - 2 * M) * (H - 2 * M);
-    for (let attempt = 0; attempt < 12; attempt++) {
-      const pts = randomPoints(n);
-      const tris = delaunay(pts);
-      const area = tris.reduce((s, t) => s + triArea(pts[t[0]], pts[t[1]], pts[t[2]]), 0);
-      if (Math.abs(area - target) / target < 0.002) {
-        // Ecken gegen den Uhrzeigersinn sortieren ist für die Darstellung egal
-        buildGraph(pts, tris);
-        return;
-      }
-    }
-    // Notfall: Ergebnis trotzdem verwenden
-    const pts = randomPoints(n);
-    buildGraph(pts, delaunay(pts));
+    mode = 'tri';
+    points = randomPoints(n);
+    allowed = null;
+    cells = [];                // Dreiecke entstehen erst beim Spielen
   }
 
   function randParts(k, total) {
-    const w = Array.from({ length: k }, () => rand(0.65, 1.35));
+    // Nur leichte Unterschiede: Gerade Nachbarn müssen immer näher sein als schräge Punkte
+    const w = Array.from({ length: k }, () => rand(0.96, 1.04));
     const sum = w.reduce((a, b) => a + b, 0);
     return w.map(x => x / sum * total);
   }
 
   function buildQuads(cols, rows) {
+    mode = 'quad';
     const cw = randParts(cols, W - 2 * M), rh = randParts(rows, H - 2 * M);
     const xs = [M], ys = [M];
     cw.forEach(w => xs.push(xs[xs.length - 1] + w));
@@ -451,16 +390,80 @@
     for (let j = 0; j <= rows; j++) {
       for (let i = 0; i <= cols; i++) {
         let x = xs[i], y = ys[j];
-        if (i > 0 && i < cols) x += rand(-1, 1) * 0.18 * Math.min(cw[i - 1], cw[i]);
-        if (j > 0 && j < rows) y += rand(-1, 1) * 0.18 * Math.min(rh[j - 1], rh[j]);
+        if (i > 0 && i < cols) x += rand(-1, 1) * 0.03 * Math.min(cw[i - 1], cw[i]);
+        if (j > 0 && j < rows) y += rand(-1, 1) * 0.03 * Math.min(rh[j - 1], rh[j]);
         pts.push({ x, y });
       }
     }
-    const polys = [];
-    for (let j = 0; j < rows; j++)
-      for (let i = 0; i < cols; i++)
-        polys.push([idx(i, j), idx(i + 1, j), idx(i + 1, j + 1), idx(i, j + 1)]);
-    buildGraph(pts, polys);
+    points = pts;
+    cells = [];
+    allowed = new Map();
+    for (let j = 0; j < rows; j++) {
+      for (let i = 0; i < cols; i++) {
+        const v = [idx(i, j), idx(i + 1, j), idx(i + 1, j + 1), idx(i, j + 1)];
+        const keys = v.map((p, n) => key(p, v[(n + 1) % 4]));
+        const ci = cells.push({ v, keys, owner: null }) - 1;
+        keys.forEach(k => { if (!allowed.has(k)) allowed.set(k, []); allowed.get(k).push(ci); });
+      }
+    }
+  }
+
+  // ---------- Regeln ----------
+  // Schneiden sich die Strecken a-b und c-d echt (gemeinsame Endpunkte zählen nicht)?
+  function crosses(a, b, c, d) {
+    if (a === c || a === d || b === c || b === d) return false;
+    const A = points[a], B = points[b], C = points[c], D = points[d];
+    return orient(A, B, C) * orient(A, B, D) < 0 && orient(C, D, A) * orient(C, D, B) < 0;
+  }
+
+  // Warum dürfen a und b nicht verbunden werden? (null = erlaubt)
+  function whyNot(a, b) {
+    if (a === b) return 'same';
+    if (drawn.has(key(a, b))) return 'drawn';
+    if (mode === 'quad') return allowed.has(key(a, b)) ? null : 'notNeighbor';
+    const A = points[a], B = points[b];
+    for (let i = 0; i < points.length; i++) {
+      if (i !== a && i !== b && segDist2(points[i], A, B) < 1) return 'throughPoint';
+    }
+    for (const l of lines) if (crosses(a, b, l.a, l.b)) return 'crossing';
+    return null;
+  }
+  const canConnect = (a, b) => whyNot(a, b) === null;
+
+  function partners(a) {
+    const out = [];
+    for (let b = 0; b < points.length; b++) if (canConnect(a, b)) out.push(b);
+    return out;
+  }
+
+  function updateMovable() {
+    movable = points.map((_, a) => {
+      for (let b = 0; b < points.length; b++) if (canConnect(a, b)) return true;
+      return false;
+    });
+  }
+
+  // Welche Felder schließt die neue Linie a-b?
+  function closedBy(a, b) {
+    const found = [];
+    if (mode === 'quad') {
+      for (const ci of allowed.get(key(a, b))) {
+        const c = cells[ci];
+        if (c.owner === null && c.keys.every(k => drawn.has(k))) found.push(ci);
+      }
+      return found;
+    }
+    // Dreiecke: jeder dritte Punkt c, der schon mit a und b verbunden ist,
+    // bildet ein Dreieck – es zählt, wenn kein anderer Punkt darin liegt.
+    for (let c = 0; c < points.length; c++) {
+      if (c === a || c === b || !drawn.has(key(a, c)) || !drawn.has(key(b, c))) continue;
+      const A = points[a], B = points[b], C = points[c];
+      const s = Math.sign(orient(A, B, C));
+      const empty = points.every((p, i) => i === a || i === b || i === c ||
+        !(Math.sign(orient(A, B, p)) === s && Math.sign(orient(B, C, p)) === s && Math.sign(orient(C, A, p)) === s));
+      if (empty) found.push(cells.push({ v: [a, b, c], keys: [key(a, b), key(b, c), key(a, c)], owner: null }) - 1);
+    }
+    return found;
   }
 
   // ---------- Zeichnen ----------
@@ -473,44 +476,40 @@
 
   function drawBoard() {
     svg.textContent = '';
-    const gCells = el('g', {}, svg), gEdges = el('g', {}, svg);
+    gCells = el('g', {}, svg);
+    gLines = el('g', {}, svg);
     hoverEl = el('line', { id: 'hover', visibility: 'hidden' }, svg);
     const gPts = el('g', {}, svg);
-
-    cellEls = cells.map(c => el('polygon', {
-      class: 'cell',
-      points: c.v.map(i => points[i].x.toFixed(1) + ',' + points[i].y.toFixed(1)).join(' ')
-    }, gCells));
-    edgeEls = edges.map(e => el('line', {
-      class: 'edge',
-      x1: points[e.a].x, y1: points[e.a].y, x2: points[e.b].x, y2: points[e.b].y
-    }, gEdges));
     ptEls = points.map(p => el('circle', { class: 'pt', cx: p.x, cy: p.y, r: 6 }, gPts));
   }
 
-  function freeEdgesAt(p) { return adj[p].filter(n => edges[n.e].owner === null); }
-  function freeEdgeBetween(a, b) {
-    const n = adj[a].find(n => n.q === b && edges[n.e].owner === null);
-    return n ? n.e : -1;
+  const polyPoints = v => v.map(i => points[i].x.toFixed(1) + ',' + points[i].y.toFixed(1)).join(' ');
+
+  function drawLine(l, cls) {
+    el('line', {
+      class: cls,
+      x1: points[l.a].x, y1: points[l.a].y, x2: points[l.b].x, y2: points[l.b].y
+    }, gLines);
   }
 
   function refresh() {
     root.style.setProperty('--cur', 'var(--c' + cur + ')');
 
+    gCells.textContent = '';
     cells.forEach((c, i) => {
-      cellEls[i].setAttribute('class', 'cell' + (c.owner !== null ? ' p' + c.owner : '') + (freshCells.has(i) ? ' fresh' : ''));
+      if (c.owner === null) return;
+      el('polygon', { class: 'cell p' + c.owner + (freshCells.has(i) ? ' fresh' : ''), points: polyPoints(c.v) }, gCells);
     });
-    edges.forEach((e, i) => {
-      edgeEls[i].setAttribute('class', 'edge' + (e.owner !== null ? ' p' + e.owner : '') + (i === lastEdge ? ' last' : ''));
-    });
-    // Gezogene Linien nach oben holen, damit sie über den gestrichelten liegen
-    edges.forEach((e, i) => { if (e.owner !== null) edgeEls[i].parentNode.appendChild(edgeEls[i]); });
-    if (lastEdge >= 0) edgeEls[lastEdge].parentNode.appendChild(edgeEls[lastEdge]);
+    freshCells = new Set();      // Aufblink-Effekt nur einmal zeigen
 
-    const nbs = new Set(selected !== null ? freeEdgesAt(selected).map(n => n.q) : []);
+    gLines.textContent = '';
+    lines.forEach((l, i) => { if (i !== lastLine) drawLine(l, 'edge p' + l.owner); });
+    if (lastLine >= 0) drawLine(lines[lastLine], 'edge p' + lines[lastLine].owner + ' last');
+
+    const nbs = new Set(selected !== null ? partners(selected) : []);
     points.forEach((p, i) => {
       let cls = 'pt';
-      if (freeEdgesAt(i).length === 0) cls += ' done';
+      if (!movable[i]) cls += ' done';
       if (i === selected) cls += ' sel';
       else if (nbs.has(i)) cls += ' nb';
       ptEls[i].setAttribute('class', cls);
@@ -540,47 +539,50 @@
     }
   }
 
-  // ---------- Spiellogik ----------
+  const HELP = {
+    tri: 'Wähle zwei Punkte – das Spiel verbindet sie. Linien dürfen sich nicht kreuzen. ' +
+         'Wer ein Dreieck schließt, in dem kein Punkt mehr liegt, bekommt einen Punkt und ist nochmal dran.',
+    quad: 'Wähle einen Punkt und dann einen waagrecht oder senkrecht benachbarten Punkt. ' +
+          'Wer ein Viereck schließt, bekommt einen Punkt und ist nochmal dran.'
+  };
+
+  // ---------- Spielablauf ----------
   function newGame() {
-    const mode = modeSel.value, size = sizeSel.value;
-    if (mode === 'tri') buildTriangles(SIZES.tri[size]);
+    const size = sizeSel.value;
+    if (modeSel.value === 'tri') buildTriangles(SIZES.tri[size]);
     else buildQuads(...SIZES.quad[size]);
+    lines = []; drawn = new Set();
     starter = 1 - starter;           // Startspieler wechselt von Spiel zu Spiel
     cur = starter;
-    score = [0, 0]; moves = 0; lastEdge = -1; selected = null; gameOver = false;
+    score = [0, 0]; moves = 0; lastLine = -1; selected = null; gameOver = false;
     freshCells = new Set();
-    statusNote = moves === 0 ? playerName(cur) + ' beginnt.' : '';
+    statusNote = playerName(cur) + ' beginnt.';
+    $('help').textContent = HELP[mode];
     $('over').classList.remove('show');
+    updateMovable();
     drawBoard();
     refresh();
     saveSettings();
   }
 
-  function play(ei) {
-    if (gameOver || edges[ei].owner !== null) return;
-    edges[ei].owner = cur;
-    lastEdge = ei;
+  function play(a, b) {
+    if (gameOver || !canConnect(a, b)) return;
+    lines.push({ a, b, owner: cur });
+    drawn.add(key(a, b));
+    lastLine = lines.length - 1;
     moves++;
-    freshCells = new Set();
-    let closed = 0;
-    for (const ci of edgeCells[ei]) {
-      const c = cells[ci];
-      if (c.owner === null && c.e.every(x => edges[x].owner !== null)) {
-        c.owner = cur;
-        score[cur]++;
-        closed++;
-        freshCells.add(ci);
-      }
-    }
-    if (closed > 0) {
-      statusNote = closed === 1 ? 'Feld geschlossen – nochmal!' : closed + ' Felder geschlossen – nochmal!';
+    const closed = closedBy(a, b);
+    closed.forEach(ci => { cells[ci].owner = cur; score[cur]++; freshCells.add(ci); });
+    if (closed.length > 0) {
+      statusNote = closed.length === 1 ? 'Feld geschlossen – nochmal!' : closed.length + ' Felder geschlossen – nochmal!';
     } else {
       cur = 1 - cur;
       statusNote = '';
     }
     selected = null;
     hideHover();
-    if (edges.every(e => e.owner !== null)) endGame();
+    updateMovable();
+    if (!movable.some(Boolean)) endGame();
     refresh();
   }
 
@@ -609,23 +611,21 @@
     return { p: pt.matrixTransform(m.inverse()), scale: 1 / m.a };
   }
 
+  // Nächster Punkt unter dem Finger/Mauszeiger, der noch verbunden werden kann
   function pick(evt) {
     const { p, scale } = toSvg(evt);
-    const isTouch = evt.pointerType === 'touch';
-    const pointR = (isTouch ? 26 : 18) * scale;
-
+    const pointR = (evt.pointerType === 'touch' ? 26 : 18) * scale;
     let best = -1, bd = pointR * pointR;
     points.forEach((q, i) => {
       const d = dist2(p, q);
-      if (d < bd && freeEdgesAt(i).length) { bd = d; best = i; }
+      if (d < bd && movable[i]) { bd = d; best = i; }
     });
     return best >= 0 ? best : null;
   }
 
-  function showHover(ei) {
-    const e = edges[ei];
-    hoverEl.setAttribute('x1', points[e.a].x); hoverEl.setAttribute('y1', points[e.a].y);
-    hoverEl.setAttribute('x2', points[e.b].x); hoverEl.setAttribute('y2', points[e.b].y);
+  function showHover(a, b) {
+    hoverEl.setAttribute('x1', points[a].x); hoverEl.setAttribute('y1', points[a].y);
+    hoverEl.setAttribute('x2', points[b].x); hoverEl.setAttribute('y2', points[b].y);
     hoverEl.setAttribute('visibility', 'visible');
   }
   function hideHover() { if (hoverEl) hoverEl.setAttribute('visibility', 'hidden'); }
@@ -634,7 +634,7 @@
   function setHot(i) {
     if (hotPt >= 0 && ptEls[hotPt]) ptEls[hotPt].classList.remove('hot');
     hotPt = i;
-    if (i >= 0) ptEls[i].classList.add('hot');
+    if (i >= 0 && ptEls[i]) ptEls[i].classList.add('hot');
   }
 
   svg.addEventListener('pointermove', evt => {
@@ -643,14 +643,17 @@
     hideHover(); setHot(-1);
     svg.classList.toggle('can-hover', t !== null);
     if (t === null) return;
-    if (selected !== null && t !== selected) {
-      const ei = freeEdgeBetween(selected, t);
-      if (ei >= 0) showHover(ei); else setHot(t);
-    } else {
-      setHot(t);
-    }
+    if (selected !== null && t !== selected && canConnect(selected, t)) showHover(selected, t);
+    else setHot(t);
   });
   svg.addEventListener('pointerleave', () => { hideHover(); setHot(-1); });
+
+  const REASONS = {
+    drawn: 'Diese beiden Punkte sind schon verbunden.',
+    notNeighbor: 'Nur waagrecht oder senkrecht benachbarte Punkte können verbunden werden.',
+    throughPoint: 'Die Linie würde durch einen anderen Punkt gehen.',
+    crossing: 'Die Linie würde eine andere Linie kreuzen.'
+  };
 
   svg.addEventListener('pointerup', evt => {
     if (gameOver || evt.button > 0) return;
@@ -662,9 +665,9 @@
       // ersten Punkt wählen bzw. Auswahl aufheben
       selected = (selected === t) ? null : t;
     } else {
-      const ei = freeEdgeBetween(selected, t);
-      if (ei >= 0) { play(ei); return; }
-      toast('Diese Punkte können nicht verbunden werden – wähle einen markierten Nachbarpunkt.');
+      const why = whyNot(selected, t);
+      if (!why) { play(selected, t); return; }
+      toast(REASONS[why] || 'Diese Punkte können nicht verbunden werden.');
       selected = t;
     }
     refresh();
