@@ -28,4 +28,5 @@ Bei Änderungen an den Dateien `VERSION` in `sw.js` erhöhen.
 
 - **Form:** Dreiecke (zufällig verteilte Punkte) oder Rechtecke (unregelmäßiges Gitter)
 - **Größe:** Klein, Mittel, Groß
+- **Gegner:** 2 Spieler an einem Gerät oder Computer (leicht, mittel, schwer) – der Computer spielt als Spieler 2
 - **Spieler:** Name und Farbe frei wählbar

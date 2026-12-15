@@ -221,6 +221,14 @@
         <option value="l">Groß</option>
       </select>
     </label>
+    <label>Gegner
+      <select id="opponent">
+        <option value="2p">2 Spieler</option>
+        <option value="easy">Computer – leicht</option>
+        <option value="medium">Computer – mittel</option>
+        <option value="hard">Computer – schwer</option>
+      </select>
+    </label>
     <button id="install" hidden>Als App installieren</button>
     <button id="newGame" class="primary">Neues Spiel</button>
   </div>
@@ -271,7 +279,7 @@
   // ---------- DOM ----------
   const $ = id => document.getElementById(id);
   const svg = $('board');
-  const modeSel = $('mode'), sizeSel = $('size');
+  const modeSel = $('mode'), sizeSel = $('size'), oppSel = $('opponent');
   const statusEl = $('status');
   const playerEls = [$('p0'), $('p1')];
   const nameInputs = playerEls.map(p => p.querySelector('.name'));
@@ -283,6 +291,7 @@
   let mode = 'tri';
   let points = [];
   let lines = [];            // gezogene Linien {a, b, owner}
+  let nbr = [];              // Punkt -> Set der Punkte, mit denen er verbunden ist
   let drawn = new Set();     // Schlüssel der gezogenen Linien
   let cells = [];            // Felder {v: [Punkte], keys: [Linien], owner}
   let allowed = null;        // nur Rechtecke: erlaubte Verbindung -> Felder
@@ -291,6 +300,7 @@
   let selected = null, gameOver = false;
   let colors = ['#e63946', '#1d7fd6'];
   let freshCells = new Set();
+  let updateReady = false;   // neue App-Version wartet auf das nächste Spiel
 
   // SVG-Gruppen des Spielfelds
   let gCells = null, gLines = null, hoverEl = null, ptEls = [];
@@ -455,15 +465,141 @@
     }
     // Dreiecke: jeder dritte Punkt c, der schon mit a und b verbunden ist,
     // bildet ein Dreieck – es zählt, wenn kein anderer Punkt darin liegt.
-    for (let c = 0; c < points.length; c++) {
-      if (c === a || c === b || !drawn.has(key(a, c)) || !drawn.has(key(b, c))) continue;
-      const A = points[a], B = points[b], C = points[c];
-      const s = Math.sign(orient(A, B, C));
-      const empty = points.every((p, i) => i === a || i === b || i === c ||
-        !(Math.sign(orient(A, B, p)) === s && Math.sign(orient(B, C, p)) === s && Math.sign(orient(C, A, p)) === s));
-      if (empty) found.push(cells.push({ v: [a, b, c], keys: [key(a, b), key(b, c), key(a, c)], owner: null }) - 1);
+    for (const c of nbr[a]) {
+      if (c === b || !nbr[b].has(c) || !emptyTri(a, b, c)) continue;
+      found.push(cells.push({ v: [a, b, c], keys: [key(a, b), key(b, c), key(a, c)], owner: null }) - 1);
     }
     return found;
+  }
+
+  // Liegt kein anderer Punkt im Dreieck a-b-c?
+  function emptyTri(a, b, c) {
+    const A = points[a], B = points[b], C = points[c];
+    const s = Math.sign(orient(A, B, C));
+    return points.every((p, i) => i === a || i === b || i === c ||
+      !(Math.sign(orient(A, B, p)) === s && Math.sign(orient(B, C, p)) === s && Math.sign(orient(C, A, p)) === s));
+  }
+
+  // Wie viele Felder würde die (noch nicht gezogene) Linie a-b schließen?
+  function closingCount(a, b) {
+    if (mode === 'quad') {
+      const k = key(a, b);
+      return allowed.get(k).filter(ci => cells[ci].owner === null &&
+        cells[ci].keys.every(x => x === k || drawn.has(x))).length;
+    }
+    let n = 0;
+    for (const c of nbr[a]) if (c !== b && nbr[b].has(c) && emptyTri(a, b, c)) n++;
+    return n;
+  }
+
+  // ---------- Computer-Gegner ----------
+  const COMPUTER = 1;        // der Computer spielt immer als Spieler 2
+  let level = null;          // null = zwei Spieler, sonst 'easy' | 'medium' | 'hard'
+  let aiTimer = null;
+  const computerTurn = () => level !== null && cur === COMPUTER && !gameOver;
+  const pickRandom = arr => arr[Math.floor(Math.random() * arr.length)];
+
+  // Linie nur zum Durchrechnen hinzufügen bzw. wieder entfernen (immer in umgekehrter Reihenfolge)
+  function tempAdd(a, b) { lines.push({ a, b, owner: -1 }); drawn.add(key(a, b)); nbr[a].add(b); nbr[b].add(a); }
+  function tempRemove(a, b) { lines.pop(); drawn.delete(key(a, b)); nbr[a].delete(b); nbr[b].delete(a); }
+
+  function allMoves() {
+    if (mode === 'quad') {
+      return [...allowed.keys()].filter(k => !drawn.has(k)).map(k => k.split(',').map(Number));
+    }
+    const out = [];
+    for (let a = 0; a < points.length; a++)
+      for (let b = a + 1; b < points.length; b++)
+        if (canConnect(a, b)) out.push([a, b]);
+    return out;
+  }
+
+  // Welche Züge könnte der Gegner zum Schließen nutzen, nachdem die Linie a-b gezogen ist?
+  function threatsAfter(a, b) {
+    const out = [];
+    if (mode === 'quad') {
+      for (const ci of allowed.get(key(a, b))) {
+        const miss = cells[ci].keys.filter(k => !drawn.has(k));
+        if (miss.length === 1) out.push(miss[0].split(',').map(Number));
+      }
+      return out;
+    }
+    for (const [p, q] of [[a, b], [b, a]])
+      for (const x of nbr[q]) if (x !== p && canConnect(p, x) && emptyTri(p, q, x)) out.push([p, x]);
+    return out;
+  }
+
+  // Lässt der Zug dem Gegner kein Feld zum Schließen übrig?
+  function isSafe(a, b) {
+    tempAdd(a, b);
+    const safe = threatsAfter(a, b).length === 0;
+    tempRemove(a, b);
+    return safe;
+  }
+
+  // Wie viele Felder könnte der Gegner nach diesem Zug nacheinander einsammeln?
+  function chainGift(a, b) {
+    const added = [[a, b]];
+    tempAdd(a, b);
+    let gift = 0, guard = 0;
+    const queue = threatsAfter(a, b);
+    while (queue.length && guard++ < 400) {
+      const [c, d] = queue.pop();
+      if (!canConnect(c, d)) continue;
+      const k = closingCount(c, d);
+      if (!k) continue;
+      gift += k;
+      tempAdd(c, d);
+      added.push([c, d]);
+      queue.push(...threatsAfter(c, d));
+    }
+    for (let i = added.length - 1; i >= 0; i--) tempRemove(...added[i]);
+    return gift;
+  }
+
+  function chooseMove() {
+    const moves = allMoves();
+    if (!moves.length) return null;
+    const closing = moves.map(m => ({ m, k: closingCount(...m) })).filter(x => x.k > 0);
+
+    if (level === 'easy') {
+      // Leicht: nimmt nur jedes zweite Mal ein offenes Feld, sonst zufällig
+      if (closing.length && Math.random() < 0.5) return pickRandom(closing).m;
+      return pickRandom(moves);
+    }
+    // Mittel und schwer: offene Felder immer nehmen …
+    if (closing.length) {
+      const most = Math.max(...closing.map(x => x.k));
+      return pickRandom(closing.filter(x => x.k === most)).m;
+    }
+    // … und möglichst nichts verschenken
+    const safe = moves.filter(m => isSafe(...m));
+    if (safe.length) return pickRandom(safe);
+    if (level === 'medium') return pickRandom(moves);
+
+    // Schwer: muss etwas verschenkt werden, dann so wenig wie möglich
+    const sample = moves.length > 80 ? moves.slice().sort(() => Math.random() - 0.5).slice(0, 80) : moves;
+    let least = Infinity, best = [];
+    for (const m of sample) {
+      const g = chainGift(...m);
+      if (g < least) { least = g; best = [m]; }
+      else if (g === least) best.push(m);
+    }
+    return pickRandom(best);
+  }
+
+  function scheduleComputer() {
+    clearTimeout(aiTimer);
+    if (!computerTurn()) return;
+    if (!statusNote) { statusNote = 'überlegt …'; renderStatus(); }
+    aiTimer = setTimeout(() => {
+      if (!computerTurn()) return;
+      const m = chooseMove();
+      if (!m) return;
+      selected = m[0];             // kurz zeigen, welchen Punkt der Computer wählt
+      refresh();
+      aiTimer = setTimeout(() => { if (computerTurn()) play(m[0], m[1]); }, 450);
+    }, 550);
   }
 
   // ---------- Zeichnen ----------
@@ -548,10 +684,15 @@
 
   // ---------- Spielablauf ----------
   function newGame() {
+    if (updateReady) { location.reload(); return; }   // neue App-Version liegt bereit
+    clearTimeout(aiTimer);
+    level = oppSel.value === '2p' ? null : oppSel.value;
+    applyOpponentUi();
     const size = sizeSel.value;
     if (modeSel.value === 'tri') buildTriangles(SIZES.tri[size]);
     else buildQuads(...SIZES.quad[size]);
     lines = []; drawn = new Set();
+    nbr = points.map(() => new Set());
     starter = 1 - starter;           // Startspieler wechselt von Spiel zu Spiel
     cur = starter;
     score = [0, 0]; moves = 0; lastLine = -1; selected = null; gameOver = false;
@@ -563,12 +704,14 @@
     drawBoard();
     refresh();
     saveSettings();
+    scheduleComputer();
   }
 
   function play(a, b) {
     if (gameOver || !canConnect(a, b)) return;
     lines.push({ a, b, owner: cur });
     drawn.add(key(a, b));
+    nbr[a].add(b); nbr[b].add(a);
     lastLine = lines.length - 1;
     moves++;
     const closed = closedBy(a, b);
@@ -584,10 +727,12 @@
     updateMovable();
     if (!movable.some(Boolean)) endGame();
     refresh();
+    scheduleComputer();
   }
 
   function endGame() {
     gameOver = true;
+    clearTimeout(aiTimer);
     const [a, b] = score;
     let title, text;
     if (a === b) {
@@ -638,7 +783,7 @@
   }
 
   svg.addEventListener('pointermove', evt => {
-    if (gameOver || evt.pointerType === 'touch') return;
+    if (gameOver || evt.pointerType === 'touch' || computerTurn()) return;
     const t = pick(evt);
     hideHover(); setHot(-1);
     svg.classList.toggle('can-hover', t !== null);
@@ -657,6 +802,7 @@
 
   svg.addEventListener('pointerup', evt => {
     if (gameOver || evt.button > 0) return;
+    if (computerTurn()) { toast('Der Computer ist am Zug – einen Moment.'); return; }
     const t = pick(evt);
     setHot(-1);
     hideHover();
@@ -711,7 +857,23 @@
     inp.addEventListener('keydown', e => { if (e.key === 'Enter') inp.blur(); });
   });
 
-  [modeSel, sizeSel].forEach(sel => sel.addEventListener('change', () => {
+  // Im Computer-Modus heißt Spieler 2 „Computer“; der eigene Name bleibt für zwei Spieler erhalten
+  let name2Human = DEFAULT_NAMES[1];
+  function applyOpponentUi() {
+    const inp = nameInputs[1];
+    if (level !== null) {
+      if (!inp.readOnly) name2Human = inp.value.trim() || DEFAULT_NAMES[1];
+      inp.value = 'Computer';
+      inp.readOnly = true;
+      inp.title = 'Computer-Gegner';
+    } else if (inp.readOnly) {
+      inp.value = name2Human;
+      inp.readOnly = false;
+      inp.title = '';
+    }
+  }
+
+  [modeSel, sizeSel, oppSel].forEach(sel => sel.addEventListener('change', () => {
     if (moves === 0 || gameOver) {
       starter = 1 - starter;  // Startspieler bleibt beim bloßen Umstellen gleich
       newGame();
@@ -727,7 +889,8 @@
   function saveSettings() {
     try {
       localStorage.setItem('kaesekaestchen', JSON.stringify({
-        names: nameInputs.map(n => n.value), colors, mode: modeSel.value, size: sizeSel.value
+        names: [nameInputs[0].value, nameInputs[1].readOnly ? name2Human : nameInputs[1].value],
+        colors, mode: modeSel.value, size: sizeSel.value, opponent: oppSel.value
       }));
     } catch (e) { /* Speicher nicht verfügbar – egal */ }
   }
@@ -736,6 +899,8 @@
       const s = JSON.parse(localStorage.getItem('kaesekaestchen') || 'null');
       if (!s) return;
       if (Array.isArray(s.names)) s.names.forEach((n, i) => { if (typeof n === 'string' && nameInputs[i]) nameInputs[i].value = n.slice(0, 18); });
+      if (Array.isArray(s.names) && typeof s.names[1] === 'string') name2Human = s.names[1].slice(0, 18);
+      if (['2p', 'easy', 'medium', 'hard'].includes(s.opponent)) oppSel.value = s.opponent;
       if (Array.isArray(s.colors) && s.colors.every(c => /^#[0-9a-f]{6}$/i.test(c))) colors = s.colors.slice(0, 2);
       if (s.mode in SIZES) modeSel.value = s.mode;
       if (['s', 'm', 'l'].includes(s.size)) sizeSel.value = s.size;
@@ -744,8 +909,20 @@
 
   // ---------- Installierbare App ----------
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+    const hadController = !!navigator.serviceWorker.controller;
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
+      navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => {
+        // Beim Zurückholen der App aus dem Hintergrund nach einer neuen Version schauen
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible') reg.update().catch(() => {});
+        });
+      }).catch(() => {});
+    });
+    // Neue Version aktiv: sofort neu laden, außer mitten im Spiel – dann beim nächsten „Neues Spiel“
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController) return;
+      if (moves === 0 || gameOver) location.reload();
+      else updateReady = true;
     });
   }
   let installPrompt = null;
